@@ -58,6 +58,28 @@ const limiter = rateLimit({
 });
 app.use('/api/', limiter);
 
+// Redact OAuth authorization codes, state tokens, and other secrets from the
+// URL that morgan logs. The GitHub callback arrives as:
+//   GET /api/auth/github/callback?code=<one-time-token>&state=<csrf-token>
+// Logging these verbatim would expose live OAuth credentials in Render logs.
+function redactSensitiveQueryParams(rawUrl: string): string {
+  const qIdx = rawUrl.indexOf('?');
+  if (qIdx === -1) return rawUrl;
+  const basePath = rawUrl.slice(0, qIdx);
+  const redacted = rawUrl
+    .slice(qIdx + 1)
+    .replace(
+      /\b(code|state|token|access_token|client_secret|password|session|cookie)\b=[^&]*/gi,
+      '$1=[REDACTED]'
+    );
+  return `${basePath}?${redacted}`;
+}
+
+// Override the :url token for every morgan log entry before the middleware runs.
+morgan.token('url', (req: express.Request) =>
+  redactSensitiveQueryParams((req as any).originalUrl || req.url || '')
+);
+
 // Logging
 app.use(morgan('combined', {
   stream: { write: (msg: string) => logger.info(msg.trim()) }
